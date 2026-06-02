@@ -100,11 +100,23 @@ export default function CameraScreen({ isActive }: Props) {
     countdown ? 'countdown' : recordingState,
   );
 
-  // ── カメラ初期化 ──────────────────────────────
-  useEffect(() => {
-    let cancelled = false;
-    setRecordingState('warmingUp');
-    setHasFeed(false);
+  const [permHint,    setPermHint]    = useState(false);
+  const [tapToEnable, setTapToEnable] = useState(false); // iOS フォールバック
+  const initRunningRef = useRef(false); // 同時2回起動を防ぐフラグ
+
+  // ── カメラ取得のコア（ユーザー操作からも呼べる共通関数） ──
+  const acquireCamera = useCallback(async (facingMode: FacingMode) => {
+    if (typeof navigator.mediaDevices === 'undefined') {
+      console.warn('[TERCET] mediaDevices undefined (non-secure context?)');
+      setTapToEnable(true);
+      setRecordingState('idle');
+      return;
+    }
+
+    const vc: MediaTrackConstraints = {
+      width: { ideal: 1080 }, height: { ideal: 1440 },
+      frameRate: { ideal: 30, max: 30 }, facingMode: facingMode,
+    };
 
     const attach = (stream: MediaStream) => {
       streamRef.current = stream;
@@ -116,37 +128,78 @@ export default function CameraScreen({ isActive }: Props) {
       setHasFeed(true);
     };
 
-    const warm = new Promise<void>((r) => setTimeout(r, WARM_MS));
-    const acquire = async () => {
-      const vc: MediaTrackConstraints = {
-        width: { ideal: 1080 }, height: { ideal: 1440 },
-        frameRate: { ideal: 30, max: 30 }, facingMode: facing,
-      };
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: vc, audio: true });
+      setMic('on');
+      attach(s);
+    } catch (e1) {
+      console.warn('[TERCET] getUserMedia(audio:true) failed:', (e1 as Error).name, (e1 as Error).message);
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ video: vc, audio: true });
-        if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
-        setMic('on'); attach(s);
-      } catch {
-        try {
-          const s = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
-          if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
-          setMic('silent'); attach(s);
-        } catch {
-          if (!cancelled) setHasFeed(false);
-        }
+        const s = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
+        setMic('silent');
+        attach(s);
+      } catch (e2) {
+        console.warn('[TERCET] getUserMedia(audio:false) failed:', (e2 as Error).name, (e2 as Error).message);
+        setHasFeed(false);
       }
-    };
+    }
+  }, [setRecordingState, setStream]);
 
-    Promise.all([warm, acquire()]).then(() => {
-      if (!cancelled) setRecordingState('idle');
-    });
+  // ── カメラ初期化 useEffect ────────────────────
+  useEffect(() => {
+    // Strict Mode の二重実行ガード（next.config で reactStrictMode:false だが保険として残す）
+    if (initRunningRef.current) return;
+    initRunningRef.current = true;
+
+    setRecordingState('warmingUp');
+    setHasFeed(false);
+    setPermHint(false);
+    setTapToEnable(false);
+
+    // 既存ストリームを停止
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+
+    // 3秒後に権限ダイアログ誘導ヒント、7秒後に「タップで起動」ボタンを表示
+    const hintTimer = setTimeout(() => setPermHint(true), 3000);
+    const tapTimer  = setTimeout(() => {
+      setTapToEnable(true);
+      setPermHint(false);
+      setRecordingState('idle'); // タップ待ち状態に遷移
+    }, 7000);
+
+    const warm = new Promise<void>((r) => setTimeout(r, WARM_MS));
+
+    Promise.all([warm, acquireCamera(facing)])
+      .then(() => {
+        clearTimeout(tapTimer);
+        setPermHint(false);
+        setTapToEnable(false);
+        setRecordingState('idle');
+      })
+      .catch((err) => {
+        console.error('[TERCET] camera init error:', err);
+        clearTimeout(tapTimer);
+        setPermHint(false);
+        setRecordingState('idle');
+      });
 
     return () => {
-      cancelled = true;
+      initRunningRef.current = false;
+      clearTimeout(hintTimer);
+      clearTimeout(tapTimer);
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [facing]);
+
+  // ── iOS 向け「タップして起動」ハンドラ（ユーザー操作でリトライ） ──
+  const handleTapToEnable = useCallback(async () => {
+    setTapToEnable(false);
+    setRecordingState('warmingUp');
+    await acquireCamera(facing);
+    setRecordingState('idle');
+  }, [acquireCamera, facing, setRecordingState]);
 
   // ── バックグラウンド移行 ──────────────────────
   useEffect(() => {
@@ -404,11 +457,18 @@ export default function CameraScreen({ isActive }: Props) {
 
         {/* Warming up overlay */}
         {recordingState === 'warmingUp' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 px-6 text-center">
             <span className="mono text-sm tracking-widest text-white"
               style={{ animation: 'blink 1.2s steps(1) infinite' }}>
               ● WARMING UP…
             </span>
+            {permHint && (
+              <span className="jp text-xs leading-relaxed"
+                style={{ color: 'var(--dim)', fontWeight: 300 }}>
+                カメラへのアクセスを許可してください。<br />
+                ブラウザの権限ダイアログをご確認ください。
+              </span>
+            )}
           </div>
         )}
 
@@ -431,13 +491,31 @@ export default function CameraScreen({ isActive }: Props) {
         )}
 
         {/* TAP TO SHOOT hint */}
-        {recordingState === 'idle' && !atLimit && !countdown && (
+        {recordingState === 'idle' && !atLimit && !countdown && !tapToEnable && (
           <div className="absolute bottom-4 left-0 right-0 flex justify-center pointer-events-none">
             <span className="mono text-[11px] tracking-widest"
               style={{ color: 'var(--dim)', animation: 'blink 2s ease-in-out infinite' }}>
               TAP TO SHOOT
             </span>
           </div>
+        )}
+
+        {/* iOS フォールバック: タップしてカメラを起動 */}
+        {tapToEnable && (
+          <button
+            onClick={handleTapToEnable}
+            className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/75"
+          >
+            <span className="mono text-sm tracking-widest text-white"
+              style={{ animation: 'blink 1.5s steps(1) infinite' }}>
+              ● TAP TO ENABLE CAMERA
+            </span>
+            <span className="jp text-xs leading-relaxed text-center px-8"
+              style={{ color: 'var(--dim)', fontWeight: 300 }}>
+              カメラを起動するにはここをタップしてください。<br />
+              権限ダイアログが表示されたら「許可」を選択してください。
+            </span>
+          </button>
         )}
 
         {/* Tap-to-shoot invisible layer */}
