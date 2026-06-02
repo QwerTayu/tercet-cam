@@ -456,7 +456,12 @@ export default function CameraScreen({ isActive }: Props) {
           onClick={(e) => {
             e.stopPropagation();
             if (recordingState !== 'idle') return;
-            setFacing((f) => f === 'user' ? 'environment' : 'user');
+            setFacing((f) => {
+              const next = f === 'user' ? 'environment' : 'user';
+              // インカメに切替時は 0.5x が使えないので 1x にリセット
+              if (next === 'user' && zoom === 0.5) setZoom(1);
+              return next;
+            });
           }}
           className="flex items-center justify-center w-9 h-9"
           aria-label="flip camera"
@@ -600,7 +605,10 @@ export default function CameraScreen({ isActive }: Props) {
             label="ZOOM"
             value={zoom}
             onChange={applyZoom}
-            options={[{ v: 0.5, t: '0.5×' }, { v: 1, t: '1×' }, { v: 2, t: '2×' }]}
+            options={facing === 'user'
+              ? [{ v: 1 as Zoom, t: '1×' }, { v: 2 as Zoom, t: '2×' }]
+              : [{ v: 0.5 as Zoom, t: '0.5×' }, { v: 1 as Zoom, t: '1×' }, { v: 2 as Zoom, t: '2×' }]
+            }
           />
           {lensLoading && (
             <span className="mono text-[9px] tracking-widest" style={{ color: 'var(--dim)', animation: 'blink 0.8s steps(1) infinite' }}>
