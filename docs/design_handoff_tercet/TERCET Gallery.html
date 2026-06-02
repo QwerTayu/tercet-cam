@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TERCET — Gallery</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Tinos:wght@400;700&family=Share+Tech+Mono&family=Noto+Sans+JP:wght@300;400;500&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #000;
+    --fg: #fff;
+    --hair: rgba(255,255,255,0.16);
+    --hair-strong: rgba(255,255,255,0.34);
+    --dim: rgba(255,255,255,0.5);
+    --faint: rgba(255,255,255,0.32);
+    --mono: 'Share Tech Mono', ui-monospace, monospace;
+    --jp: 'Noto Sans JP', sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0a0a0b; font-family: var(--jp); }
+  .stage {
+    min-height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 32px 16px;
+    background: radial-gradient(120% 90% at 50% 0%, #161617 0%, #0a0a0b 60%, #060607 100%);
+  }
+  .mono { font-family: var(--mono); }
+  .jp   { font-family: var(--jp); }
+
+  /* ─────────── gallery layout ─────────── */
+  .gallery {
+    position: relative;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .grain {
+    position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: 0.05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* ── top bar ── */
+  .gallery__top {
+    display: flex; align-items: center; gap: 10px;
+    padding: 60px 16px 14px;
+    border-bottom: 1px solid var(--hair);
+    flex-shrink: 0;
+  }
+  .gallery__back {
+    width: 32px; height: 32px; flex-shrink: 0;
+    background: none; border: 1px solid var(--hair-strong);
+    color: var(--fg); font-size: 16px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background .14s ease;
+  }
+  .gallery__back:active { background: rgba(255,255,255,0.07); }
+  .gallery__title-block {
+    flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  }
+  .gallery__album {
+    font-size: 14px; font-weight: 400;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .gallery__count { font-size: 9.5px; letter-spacing: 0.2em; color: var(--dim); }
+  .gallery__zip {
+    flex-shrink: 0;
+    background: none; border: 1px solid var(--hair-strong); color: var(--fg);
+    font-size: 10px; letter-spacing: 0.14em;
+    padding: 6px 10px; cursor: pointer;
+    transition: background .14s ease;
+  }
+  .gallery__zip:active { background: rgba(255,255,255,0.07); }
+
+  /* ── grid ── */
+  .gallery__scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .gallery__grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  /* ── cell ── */
+  .gallery-cell {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    background: var(--bg);
+    border: 1px solid var(--hair);
+    overflow: hidden;
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity .28s ease, transform .28s ease, border-color .14s ease;
+    transition-delay: var(--delay, 0s);
+  }
+  .gallery-cell.is-visible { opacity: 1; transform: none; }
+  .gallery-cell:active { border-color: var(--fg); }
+  .gallery-cell__thumb {
+    position: absolute; inset: 0;
+  }
+  /* subtle vignette over thumbnail */
+  .gallery-cell__thumb::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(to top, rgba(0,0,0,0.52) 0%, transparent 50%);
+  }
+  .gallery-cell__bar {
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    padding: 5px 6px;
+    font-size: 9px; letter-spacing: 0.1em; color: #fff;
+  }
+  .gallery-cell__dur { color: rgba(255,255,255,0.7); }
+
+  /* ── footer ── */
+  .gallery__foot {
+    padding: 12px 14px 28px;
+    border-top: 1px solid var(--hair);
+    flex-shrink: 0;
+  }
+  .btn-vlog {
+    width: 100%; height: 58px;
+    background: var(--fg); border: none;
+    color: var(--bg);
+    font-size: 13px; letter-spacing: 0.22em;
+    cursor: pointer;
+    transition: opacity .14s ease, transform .08s ease;
+  }
+  .btn-vlog:active { transform: scale(0.988); opacity: 0.88; }
+
+  /* ── lightbox ── */
+  .lightbox {
+    position: absolute; inset: 0; z-index: 20;
+    background: rgba(0,0,0,0.88);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; padding: 24px;
+    animation: lbIn .2s ease both;
+  }
+  @keyframes lbIn { from { opacity: 0; } to { opacity: 1; } }
+  .lightbox__close {
+    position: absolute; top: 68px; right: 18px;
+    background: none; border: 1px solid var(--hair-strong); color: var(--fg);
+    width: 34px; height: 34px; font-size: 13px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background .14s ease;
+  }
+  .lightbox__close:active { background: rgba(255,255,255,0.1); }
+  .lightbox__img {
+    width: 100%;
+    max-width: 260px;
+    aspect-ratio: 3 / 4;
+    border: 1px solid var(--hair-strong);
+    box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+  }
+  .lightbox__info {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    color: var(--dim);
+  }
+  .lightbox__seq { font-size: 13px; letter-spacing: 0.16em; color: var(--fg); }
+  .lightbox__ts  { font-size: 10px; letter-spacing: 0.2em; }
+  .lightbox__dur { font-size: 9.5px; letter-spacing: 0.18em; color: var(--faint); }
+
+  /* ── toast ── */
+  .toast {
+    position: absolute; left: 50%; bottom: 120px;
+    transform: translateX(-50%);
+    z-index: 30;
+    background: var(--bg); border: 1px solid var(--hair-strong); color: var(--fg);
+    font-size: 11px; letter-spacing: 0.18em;
+    padding: 9px 16px; white-space: nowrap;
+    animation: toastIn .22s ease both;
+  }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translate(-50%, 6px); }
+    to   { opacity: 1; transform: translate(-50%, 0); }
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div id="root"></div>
+  </div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="frames/ios-frame.jsx"></script>
+  <script type="text/babel" src="screens/gallery-screen.jsx"></script>
+  <script type="text/babel">
+    function App() {
+      return (
+        <IOSDevice dark>
+          <GalleryScreen />
+        </IOSDevice>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

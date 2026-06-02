@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TERCET — Editor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Noto+Sans+JP:wght@300;400&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #000; --fg: #fff;
+    --hair: rgba(255,255,255,0.16);
+    --hair-strong: rgba(255,255,255,0.34);
+    --dim: rgba(255,255,255,0.5);
+    --faint: rgba(255,255,255,0.32);
+    --mono: 'Share Tech Mono', ui-monospace, monospace;
+    --jp: 'Noto Sans JP', sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0a0a0b; font-family: var(--jp); }
+  .stage {
+    min-height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 32px 16px;
+    background: radial-gradient(120% 90% at 50% 0%, #161617 0%, #0a0a0b 60%, #060607 100%);
+  }
+  .mono { font-family: var(--mono); }
+  .jp   { font-family: var(--jp); }
+
+  /* ─────────── editor layout ─────────── */
+  .editor {
+    position: relative;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .grain {
+    position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: 0.05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* ── top bar ── */
+  .editor__top {
+    display: flex; align-items: center; gap: 10px;
+    padding: 58px 14px 12px;
+    border-bottom: 1px solid var(--hair);
+    flex-shrink: 0;
+  }
+  .editor__back {
+    width: 32px; height: 32px; flex-shrink: 0;
+    background: none; border: 1px solid var(--hair-strong);
+    color: var(--fg); font-size: 15px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background .14s ease;
+  }
+  .editor__back:active { background: rgba(255,255,255,0.07); }
+  .editor__title-block { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .editor__label { font-size: 9px; letter-spacing: .28em; color: var(--dim); }
+  .editor__album { font-size: 13.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .editor__meta { font-size: 9px; letter-spacing: .14em; color: var(--dim); flex-shrink: 0; }
+
+  /* ── preview ── */
+  .editor__preview { padding: 14px 14px 0; flex-shrink: 0; }
+  .preview-frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    max-height: 340px;
+    overflow: hidden;
+    border: 1px solid var(--hair-strong);
+  }
+  .preview-frame__thumb { position: absolute; inset: 0; transition: background .4s ease; }
+  .preview-frame__vignette {
+    position: absolute; inset: 0;
+    background: linear-gradient(to top, rgba(0,0,0,0.55) 0%, transparent 45%),
+                linear-gradient(to bottom, rgba(0,0,0,0.3) 0%, transparent 30%);
+    pointer-events: none;
+  }
+  .preview-frame__hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between;
+    padding: 8px 10px; font-size: 10px; letter-spacing: .14em;
+    text-shadow: 0 1px 3px rgba(0,0,0,.7);
+  }
+  .preview-frame__prog {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 3px;
+    background: rgba(255,255,255,0.15);
+  }
+  .preview-frame__prog-fill {
+    height: 100%; background: var(--fg);
+    transition: width 0.1s linear;
+  }
+  .preview-frame__pause-hint {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 32px; color: rgba(255,255,255,0.45);
+    pointer-events: none;
+  }
+
+  /* transport */
+  .transport {
+    display: flex; align-items: center; gap: 16px;
+    padding: 10px 4px 0;
+    font-size: 14px;
+  }
+  .transport__btn {
+    background: none; border: none; color: var(--dim);
+    font-size: 16px; cursor: pointer; padding: 4px 6px;
+    transition: color .14s ease;
+  }
+  .transport__btn:active { color: var(--fg); }
+  .transport__play {
+    width: 40px; height: 40px; border-radius: 50%;
+    background: var(--fg); border: none; color: var(--bg);
+    font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    transition: transform .08s ease;
+  }
+  .transport__play:active { transform: scale(0.92); }
+  .transport__time { font-size: 10px; letter-spacing: .16em; color: var(--dim); margin-left: auto; }
+
+  /* ── timeline strip ── */
+  .timeline-wrap {
+    padding: 12px 14px 0;
+    flex-shrink: 0;
+  }
+  .timeline {
+    display: flex; gap: 6px;
+    overflow-x: auto; padding-bottom: 6px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .timeline::-webkit-scrollbar { display: none; }
+  .thumb-cell {
+    flex-shrink: 0;
+    width: 46px; height: 61px; /* 3:4 */
+    position: relative; overflow: hidden;
+    border: 1px solid var(--hair);
+    background: none; padding: 0; cursor: pointer;
+    transition: border-color .14s ease;
+  }
+  .thumb-cell--active { border-color: var(--fg); }
+  .thumb-cell__bg { position: absolute; inset: 0; }
+  .thumb-cell__lbl {
+    position: absolute; bottom: 3px; left: 4px;
+    font-size: 8px; letter-spacing: .08em;
+    color: rgba(255,255,255,0.9);
+    text-shadow: 0 1px 2px rgba(0,0,0,.7);
+  }
+
+  .editor__spacer { flex: 1 1 auto; min-height: 10px; }
+
+  /* ── generate / ready footer ── */
+  .editor__foot {
+    padding: 12px 14px 32px;
+    border-top: 1px solid var(--hair);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .editor__note { font-size: 9px; letter-spacing: .18em; color: var(--faint); }
+  .btn-generate {
+    width: 100%; height: 58px;
+    background: var(--fg); border: none; color: var(--bg);
+    font-size: 13px; letter-spacing: .22em; cursor: pointer;
+    transition: opacity .14s ease, transform .08s ease;
+  }
+  .btn-generate:active { transform: scale(0.988); opacity: .88; }
+
+  /* ready */
+  .editor__foot--ready { gap: 12px; }
+  .ready-badge {
+    display: flex; flex-direction: column; gap: 3px;
+    padding: 12px 14px; border: 1px solid var(--hair-strong);
+    font-size: 12px; letter-spacing: .18em; color: var(--dim);
+  }
+  .ready-badge__check { font-size: 20px; color: var(--fg); }
+  .ready-badge__meta { font-size: 9.5px; letter-spacing: .16em; color: var(--faint); }
+
+  .export-row { display: flex; gap: 10px; }
+  .btn-export {
+    flex: 1; height: 52px;
+    font-size: 12px; letter-spacing: .18em; cursor: pointer;
+    transition: background .14s ease, opacity .14s ease;
+  }
+  .btn-export--dl {
+    background: var(--fg); border: 1px solid var(--fg); color: var(--bg);
+  }
+  .btn-export--dl:active { opacity: .85; }
+  .btn-export--share {
+    background: none; border: 1px solid var(--fg); color: var(--fg);
+  }
+  .btn-export--share:active { background: rgba(255,255,255,.06); }
+  .btn-again {
+    background: none; border: none; color: var(--faint);
+    font-size: 10px; letter-spacing: .16em; cursor: pointer;
+    text-align: center; padding: 2px;
+  }
+  .btn-again:active { color: var(--fg); }
+
+  /* ── processing overlay ── */
+  .processing {
+    position: absolute; inset: 0; z-index: 20;
+    background: rgba(0,0,0,.88);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; padding: 32px;
+    animation: fadeIn .22s ease both;
+  }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .processing__label { font-size: 12px; letter-spacing: .2em; color: var(--fg); min-height: 16px; }
+  .processing__bar {
+    width: 100%; height: 4px;
+    border: 1px solid var(--hair-strong);
+    position: relative; overflow: hidden;
+  }
+  .processing__fill {
+    position: absolute; left: 0; top: 0; bottom: 0;
+    background: var(--fg);
+    transition: width .32s ease;
+  }
+  .processing__pct { font-size: 11px; letter-spacing: .2em; color: var(--dim); }
+  .cam-cancel {
+    background: none; border: 1px solid var(--fg); color: var(--fg);
+    font-size: 11px; letter-spacing: .16em; padding: 7px 20px; cursor: pointer;
+    transition: background .14s ease;
+  }
+  .cam-cancel:active { background: rgba(255,255,255,.1); }
+
+  /* ── toast ── */
+  .toast {
+    position: absolute; left: 50%; bottom: 110px;
+    transform: translateX(-50%);
+    z-index: 30; background: var(--bg);
+    border: 1px solid var(--hair-strong); color: var(--fg);
+    font-size: 11px; letter-spacing: .18em; padding: 9px 16px; white-space: nowrap;
+    animation: toastIn .22s ease both;
+  }
+  @keyframes toastIn {
+    from { opacity:0; transform:translate(-50%,6px); }
+    to   { opacity:1; transform:translate(-50%,0); }
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div id="root"></div>
+  </div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="frames/ios-frame.jsx"></script>
+  <script type="text/babel" src="screens/editor-screen.jsx"></script>
+  <script type="text/babel">
+    function App() {
+      return (
+        <IOSDevice dark>
+          <EditorScreen />
+        </IOSDevice>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
