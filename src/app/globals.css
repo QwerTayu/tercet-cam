@@ -1,18 +1,86 @@
 @import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Tinos:wght@700&family=Share+Tech+Mono&family=Noto+Sans+JP:wght@300;400&display=swap');
 
+/* ── Design Tokens ─────────────────────────────── */
 :root {
-  --background: #000000;
-  --foreground: #ffffff;
+  --bg:          #000000;
+  --fg:          #ffffff;
+  --hair:        rgba(255,255,255,0.16);
+  --hair-strong: rgba(255,255,255,0.34);
+  --dim:         rgba(255,255,255,0.50);
+  --faint:       rgba(255,255,255,0.32);
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* ── Reset / Base ──────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  height: 100%;
   overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
 }
 
-/* 縦固定 CSS フォールバック（ブラウザタブ環境向け） */
+button { cursor: pointer; background: none; border: none; color: inherit; padding: 0; }
+input  { outline: none; }
+
+.mono { font-family: 'Share Tech Mono', monospace; }
+.jp   { font-family: 'Noto Sans JP', sans-serif; }
+
+/* ── Film Grain ────────────────────────────────── */
+.grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.05;
+}
+.grain::after {
+  content: '';
+  position: absolute;
+  inset: -50%;
+  width: 200%;
+  height: 200%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grainShift 0.4s steps(1) infinite;
+}
+@keyframes grainShift {
+  0%   { transform: translate(0, 0); }
+  25%  { transform: translate(-5%, -5%); }
+  50%  { transform: translate(5%, 0); }
+  75%  { transform: translate(0, 5%); }
+  100% { transform: translate(-5%, 0); }
+}
+
+/* ── Animations ────────────────────────────────── */
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+@keyframes recGauge {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes recPulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.55; }
+}
+@keyframes flashIn {
+  from { opacity: 0; transform: scale(0.92); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes bannerIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes caretBlink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+
+/* ── Landscape fallback (tab environment) ──────── */
 @media screen and (orientation: landscape) {
   body {
     transform: rotate(-90deg);

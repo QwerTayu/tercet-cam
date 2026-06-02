@@ -5,215 +5,214 @@ import { useAppStore } from '@/store/useAppStore';
 import { addVideo, countVideosByAlbum } from '@/lib/db';
 import { generateThumbnail, scheduleIdle } from '@/lib/utils';
 
-const MAX_VIDEOS = 30;
-const RECORD_MS = 3000;
-const DURATION = 3000;
+const MAX_CLIPS = 30;
+const REC_MS    = 3000;
+const GRACE_MS  = 1000;
+const WARM_MS   = 950;
 
 type FacingMode = 'user' | 'environment';
-type Zoom = 0.5 | 1 | 2;
-type TimerSec = 0 | 3 | 5;
+type Zoom       = 0.5 | 1 | 2;
+type TimerSec   = 0 | 3 | 5;
 
-interface Props {
-  isActive: boolean;
+interface Props { isActive: boolean }
+
+// ── Icons ────────────────────────────────────────
+const MenuIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+    <rect x="2" y="4.4"  width="16" height="1.6" fill="currentColor" />
+    <rect x="2" y="9.2"  width="16" height="1.6" fill="currentColor" />
+    <rect x="2" y="14"   width="16" height="1.6" fill="currentColor" />
+  </svg>
+);
+const FlipIcon = () => (
+  <svg width="22" height="20" viewBox="0 0 22 20" fill="none">
+    <path d="M3 7a8 8 0 0 1 14-3"  stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+    <path d="M19 13a8 8 0 0 1-14 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+    <path d="M17 1.5V4.2h-2.7M5 18.5V15.8h2.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+);
+
+// ── Segmented control ────────────────────────────
+function Seg<T extends string | number>({
+  label, options, value, onChange,
+}: {
+  label: string;
+  options: { v: T; t: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="mono text-[10px] tracking-widest" style={{ color: 'var(--dim)' }}>{label}</span>
+      <div className="flex" style={{ border: '1px solid var(--hair-strong)' }}>
+        {options.map((o) => (
+          <button
+            key={String(o.v)}
+            onClick={(e) => { e.stopPropagation(); onChange(o.v); }}
+            className="mono text-[11px] px-3 py-1 transition-colors"
+            style={{
+              background: value === o.v ? 'var(--fg)' : 'transparent',
+              color:      value === o.v ? 'var(--bg)' : 'var(--fg)',
+            }}
+          >
+            {o.t}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
-/**
- * 撮影画面。インビジブル常駐型（unmount / display:none / hidden は禁止）。
- * 非表示時は親から isActive=false を受け、opacity:0 / pointer-events:none で隠す。
- */
+// ── Main ─────────────────────────────────────────
 export default function CameraScreen({ isActive }: Props) {
-  const recordingState = useAppStore((s) => s.recordingState);
-  const activeAlbumId = useAppStore((s) => s.activeAlbumId);
+  const recordingState  = useAppStore((s) => s.recordingState);
+  const activeAlbumId   = useAppStore((s) => s.activeAlbumId);
   const setRecordingState = useAppStore((s) => s.setRecordingState);
-  const setStream = useAppStore((s) => s.setStream);
-  const setSystemError = useAppStore((s) => s.setSystemError);
-  const enterGracePeriod = useAppStore((s) => s.enterGracePeriod);
-  const cancelRecording = useAppStore((s) => s.cancelRecording);
-  const setScreen = useAppStore((s) => s.setScreen);
+  const setStream         = useAppStore((s) => s.setStream);
+  const setSystemError    = useAppStore((s) => s.setSystemError);
+  const enterGracePeriod  = useAppStore((s) => s.enterGracePeriod);
+  const cancelRecording   = useAppStore((s) => s.cancelRecording);
+  const setScreen         = useAppStore((s) => s.setScreen);
 
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const videoRef    = useRef<HTMLVideoElement>(null);
+  const streamRef   = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const recordTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chunksRef   = useRef<Blob[]>([]);
+  const timerRef    = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tickRef     = useRef<ReturnType<typeof setInterval> | null>(null);
   const committedRef = useRef(false);
 
-  const [facingMode, setFacingMode] = useState<FacingMode>('user');
-  const [zoom, setZoom] = useState<Zoom>(1);
-  const [timerSec, setTimerSec] = useState<TimerSec>(0);
-  const [videoCount, setVideoCount] = useState(0);
-  const [silentMode, setSilentMode] = useState(false);
-  const [countdown, setCountdown] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState(0); // 録画経過秒（表示用）
+  const [facing,    setFacing]    = useState<FacingMode>('user');
+  const [zoom,      setZoom]      = useState<Zoom>(1);
+  const [timerSec,  setTimerSec]  = useState<TimerSec>(0);
+  const [mic,       setMic]       = useState<'on' | 'silent'>('on');
+  const [hasFeed,   setHasFeed]   = useState(false);
+  const [count,     setCount]     = useState(0);
+  const [secText,   setSecText]   = useState(0);
+  const [countNum,  setCountNum]  = useState(0);
+  const [recKey,    setRecKey]    = useState(0);
+  // countdown は UI専用状態（録音は開始していないので store の state machine 外で管理）
+  const [countdown, setCountdown] = useState(false);
 
-  const isLimitReached = videoCount >= MAX_VIDEOS;
-
-  // ---- カメラ初期化（warmingUp）。マイク拒否時は Silent Mode へ自動フォールバック ----
-  const initCamera = useCallback(
-    async (mode: FacingMode) => {
-      setRecordingState('warmingUp');
-
-      // 既存ストリームを停止
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-
-      const videoConstraints: MediaTrackConstraints = {
-        width: { ideal: 1080 },
-        height: { ideal: 1440 },
-        frameRate: { ideal: 30, max: 30 },
-        facingMode: mode,
-      };
-
-      // 1回目: audio あり。マイク拒否なら audio:false で最大2回再試行（Silent Mode）
-      const attempts: MediaStreamConstraints[] = [
-        { video: videoConstraints, audio: true },
-        { video: videoConstraints, audio: false },
-        { video: videoConstraints, audio: false },
-      ];
-
-      let lastError: unknown = null;
-      for (let i = 0; i < attempts.length; i++) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia(attempts[i]);
-          streamRef.current = stream;
-          setStream(stream);
-          setSilentMode(!attempts[i].audio);
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            await videoRef.current.play().catch(() => {});
-          }
-          setRecordingState('idle');
-          return;
-        } catch (err) {
-          lastError = err;
-          const name = (err as DOMException)?.name;
-          // カメラ自体が拒否/不在なら即フォールバック画面へ
-          if (name === 'NotAllowedError' && i === 0) {
-            // マイク拒否の可能性 → audio:false で再試行を続ける
-            continue;
-          }
-          if (name === 'NotFoundError' || name === 'NotReadableError') {
-            break;
-          }
-        }
-      }
-
-      console.error('[TERCET] camera init failed', lastError);
-      setSystemError('カメラを初期化できませんでした。権限を確認してください。');
-    },
-    [setRecordingState, setStream, setSystemError],
+  const atLimit  = count >= MAX_CLIPS;
+  const canShoot = recordingState === 'idle' && !atLimit;
+  const cancellable = ['recording', 'saving', 'gracePeriod', 'countdown'].includes(
+    countdown ? 'countdown' : recordingState,
   );
 
-  // 初回マウント時にカメラ起動（常駐コンポーネントなので1度だけ）
+  // ── カメラ初期化 ──────────────────────────────
   useEffect(() => {
-    initCamera(facingMode);
-    return () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
+    let cancelled = false;
+    setRecordingState('warmingUp');
+    setHasFeed(false);
+
+    const attach = (stream: MediaStream) => {
+      streamRef.current = stream;
+      setStream(stream);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(() => {});
+      }
+      setHasFeed(true);
+    };
+
+    const warm = new Promise<void>((r) => setTimeout(r, WARM_MS));
+    const acquire = async () => {
+      const vc: MediaTrackConstraints = {
+        width: { ideal: 1080 }, height: { ideal: 1440 },
+        frameRate: { ideal: 30, max: 30 }, facingMode: facing,
+      };
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ video: vc, audio: true });
+        if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
+        setMic('on'); attach(s);
+      } catch {
+        try {
+          const s = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
+          if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
+          setMic('silent'); attach(s);
+        } catch {
+          if (!cancelled) setHasFeed(false);
+        }
       }
     };
-    // facingMode 変更時の再初期化は switchCamera 側で明示的に行う
+
+    Promise.all([warm, acquire()]).then(() => {
+      if (!cancelled) setRecordingState('idle');
+    });
+
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [facing]);
 
-  // ---- 動画本数のリフレッシュ ----
-  const refreshCount = useCallback(async () => {
-    if (!activeAlbumId) {
-      setVideoCount(0);
-      return;
-    }
-    try {
-      setVideoCount(await countVideosByAlbum(activeAlbumId));
-    } catch {
-      /* noop */
-    }
-  }, [activeAlbumId]);
-
+  // ── バックグラウンド移行 ──────────────────────
   useEffect(() => {
-    refreshCount();
-  }, [refreshCount, recordingState]);
-
-  // ---- バックグラウンド移行: 録画中なら即停止して破棄 ----
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden' && recorderRef.current?.state === 'recording') {
-        committedRef.current = false; // 破棄
-        if (recordTimeoutRef.current) clearTimeout(recordTimeoutRef.current);
+    const onHide = () => {
+      if (!document.hidden) return;
+      if (recorderRef.current?.state === 'recording') {
+        committedRef.current = false;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        if (tickRef.current) clearInterval(tickRef.current);
         recorderRef.current.stop();
       }
+      if (countdown) { setCountdown(false); setCountNum(0); }
     };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  });
 
-  // ---- 保存処理（saving）。requestIdleCallback でメインスレッドを空ける ----
-  const saveVideo = useCallback(
-    (blob: Blob, mimeType: string) => {
-      if (!activeAlbumId) {
-        setRecordingState('idle');
-        return;
-      }
-      scheduleIdle(async () => {
-        try {
-          const thumbnailBlob = await generateThumbnail(blob, mimeType);
-          const video = await addVideo({
-            albumId: activeAlbumId,
-            videoBlob: blob,
-            mimeType,
-            thumbnailBlob,
-            createdAt: Date.now(),
-            duration: DURATION,
-          });
-          await refreshCount();
-          // 保存確定 → 1秒猶予期間へ
-          enterGracePeriod(video.id);
-        } catch (err) {
-          const name = (err as DOMException)?.name;
-          if (name === 'QuotaExceededError') {
-            setSystemError('端末のストレージ容量が足りません。不要な動画やアプリを削除してください。');
-          } else {
-            console.error('[TERCET] save failed', err);
-            setRecordingState('idle');
-          }
+  // ── 動画本数 ──────────────────────────────────
+  const refreshCount = useCallback(async () => {
+    if (!activeAlbumId) { setCount(0); return; }
+    setCount(await countVideosByAlbum(activeAlbumId).catch(() => 0));
+  }, [activeAlbumId]);
+
+  useEffect(() => { refreshCount(); }, [refreshCount, recordingState]);
+
+  // ── 保存 ──────────────────────────────────────
+  const saveVideo = useCallback((blob: Blob, mimeType: string) => {
+    if (!activeAlbumId) { setRecordingState('idle'); return; }
+    scheduleIdle(async () => {
+      try {
+        const thumbnailBlob = await generateThumbnail(blob, mimeType);
+        const video = await addVideo({
+          albumId: activeAlbumId, videoBlob: blob, mimeType,
+          thumbnailBlob, createdAt: Date.now(), duration: 3000,
+        });
+        await refreshCount();
+        enterGracePeriod(video.id);
+      } catch (err) {
+        if ((err as DOMException)?.name === 'QuotaExceededError') {
+          setSystemError('端末のストレージ容量が足りません。不要な動画やアプリを削除してください。');
+        } else {
+          setRecordingState('idle');
         }
-      });
-    },
-    [activeAlbumId, enterGracePeriod, refreshCount, setRecordingState, setSystemError],
-  );
+      }
+    });
+  }, [activeAlbumId, enterGracePeriod, refreshCount, setRecordingState, setSystemError]);
 
-  // ---- 録画開始 ----
-  const beginRecording = useCallback(() => {
+  // ── 録画開始 ──────────────────────────────────
+  const startRecording = useCallback(() => {
     const stream = streamRef.current;
     if (!stream) return;
-    if (useAppStore.getState().recordingState !== 'idle') return;
-    if (isLimitReached) return;
-
     if (!setRecordingState('recording')) return;
 
-    // 録画中の向き固定（スタンドアロン環境のみ有効。タブ環境はCSSで担保）
+    // 録画中の orientation ロック（PWAスタンドアロン環境）
     try {
-      const orientation = screen.orientation as ScreenOrientation & {
-        lock?: (o: string) => Promise<void>;
-      };
-      orientation.lock?.('portrait').catch(() => {});
-    } catch {
-      /* noop */
-    }
+      (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })
+        .lock?.('portrait').catch(() => {});
+    } catch { /* noop */ }
 
-    chunksRef.current = [];
+    chunksRef.current  = [];
     committedRef.current = true;
+    setRecKey((k) => k + 1);
+    setSecText(0);
 
-    // ブラウザが対応する mimeType を選択
-    const candidates = [
-      'video/mp4',
-      'video/webm;codecs=vp9',
-      'video/webm;codecs=vp8',
-      'video/webm',
-    ];
+    const candidates = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
     const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
-
     let recorder: MediaRecorder;
     try {
       recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -222,221 +221,307 @@ export default function CameraScreen({ isActive }: Props) {
     }
     recorderRef.current = recorder;
 
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunksRef.current.push(e.data);
-    };
-
+    recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     recorder.onstop = () => {
-      const actualType = recorder.mimeType || mimeType || 'video/webm';
+      const actual = recorder.mimeType || mimeType || 'video/webm';
       if (committedRef.current) {
-        const blob = new Blob(chunksRef.current, { type: actualType });
+        const blob = new Blob(chunksRef.current, { type: actual });
         chunksRef.current = [];
         setRecordingState('saving');
-        saveVideo(blob, actualType);
+        saveVideo(blob, actual);
       } else {
-        // 破棄（キャンセル / バックグラウンド）
         chunksRef.current = [];
         setRecordingState('idle');
       }
     };
-
     recorder.start();
 
-    // 経過秒の表示
-    setElapsed(0);
-    const startedAt = Date.now();
-    const tick = setInterval(() => {
-      const e = Date.now() - startedAt;
-      setElapsed(Math.min(RECORD_MS, e));
-      if (e >= RECORD_MS) clearInterval(tick);
+    const t0 = Date.now();
+    tickRef.current = setInterval(() => {
+      setSecText(Math.min(3, Math.floor((Date.now() - t0) / 1000)));
     }, 100);
+    timerRef.current = setTimeout(() => {
+      if (tickRef.current) clearInterval(tickRef.current);
+      committedRef.current = true;
+      recorderRef.current?.stop();
+    }, REC_MS);
+  }, [saveVideo, setRecordingState]);
 
-    recordTimeoutRef.current = setTimeout(() => {
-      clearInterval(tick);
-      if (recorderRef.current?.state === 'recording') {
-        committedRef.current = true;
-        recorderRef.current.stop();
-      }
-    }, RECORD_MS);
-  }, [isLimitReached, saveVideo, setRecordingState]);
-
-  // ---- トリガー（タイマーありなら先にカウントダウン） ----
+  // ── トリガー ──────────────────────────────────
   const handleTrigger = useCallback(() => {
-    if (recordingState !== 'idle' || isLimitReached) return;
-    if (timerSec === 0) {
-      beginRecording();
+    if (!canShoot || countdown) return;
+    if (timerSec === 0) { startRecording(); return; }
+    setCountdown(true);
+    let n = timerSec;
+    setCountNum(n);
+    const step = () => {
+      n -= 1;
+      if (n <= 0) { setCountdown(false); setCountNum(0); startRecording(); return; }
+      setCountNum(n);
+      timerRef.current = setTimeout(step, 1000);
+    };
+    timerRef.current = setTimeout(step, 1000);
+  }, [canShoot, countdown, timerSec, startRecording]);
+
+  // ── キャンセル ────────────────────────────────
+  const handleCancel = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (countdown) {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setCountdown(false); setCountNum(0);
       return;
     }
-    let remaining = timerSec;
-    setCountdown(remaining);
-    const id = setInterval(() => {
-      remaining -= 1;
-      if (remaining <= 0) {
-        clearInterval(id);
-        setCountdown(null);
-        beginRecording();
-      } else {
-        setCountdown(remaining);
-      }
-    }, 1000);
-  }, [recordingState, isLimitReached, timerSec, beginRecording]);
+    if (recordingState === 'recording') {
+      committedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (tickRef.current) clearInterval(tickRef.current);
+      recorderRef.current?.stop();
+    } else if (recordingState === 'saving' || recordingState === 'gracePeriod') {
+      cancelRecording();
+      refreshCount();
+    }
+  }, [countdown, recordingState, cancelRecording, refreshCount]);
 
-  // ---- キャンセル（録画中 or 猶予期間） ----
-  const handleCancel = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (recordingState === 'recording') {
-        committedRef.current = false;
-        if (recordTimeoutRef.current) clearTimeout(recordTimeoutRef.current);
-        recorderRef.current?.stop();
-      } else if (recordingState === 'gracePeriod') {
-        cancelRecording();
-        refreshCount();
-      }
-    },
-    [recordingState, cancelRecording, refreshCount],
-  );
-
-  // ---- カメラ設定操作（必ず stopPropagation） ----
-  const switchCamera = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (recordingState !== 'idle') return;
-    const next: FacingMode = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(next);
-    initCamera(next);
-  };
-
-  const cycleZoom = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const next: Zoom = zoom === 1 ? 2 : zoom === 2 ? 0.5 : 1;
-    setZoom(next);
+  // ── ズーム適用 ────────────────────────────────
+  const applyZoom = (z: Zoom) => {
+    setZoom(z);
     const track = streamRef.current?.getVideoTracks()[0];
     const caps = track?.getCapabilities?.() as (MediaTrackCapabilities & { zoom?: { min: number; max: number } }) | undefined;
     if (track && caps?.zoom) {
-      const clamped = Math.min(caps.zoom.max, Math.max(caps.zoom.min, next));
+      const clamped = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z));
       track.applyConstraints({ advanced: [{ zoom: clamped } as MediaTrackConstraintSet] }).catch(() => {});
     }
   };
 
-  const cycleTimer = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setTimerSec((prev) => (prev === 0 ? 3 : prev === 3 ? 5 : 0));
+  // ── HUD テキスト ──────────────────────────────
+  const hudMap: Partial<Record<typeof recordingState, string>> = {
+    recording:   `● REC 00:0${secText}`,
+    saving:      '● SAVING…',
+    gracePeriod: '● 取り消し可 1s',
+    confirmed:   '✓ SAVED',
   };
+  const hudLeft = hudMap[recordingState];
 
-  const goHome = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (recordingState !== 'idle') return;
-    setScreen('home');
-  };
-
-  const showCancel = recordingState === 'recording' || recordingState === 'gracePeriod';
-  const triggerLocked = recordingState !== 'idle' || isLimitReached;
-  const gaugeRatio = recordingState === 'recording' ? elapsed / RECORD_MS : 0;
-  const recSeconds = Math.min(3, Math.ceil(elapsed / 1000) || (recordingState === 'recording' ? 1 : 0));
+  const isRecording = recordingState === 'recording';
+  const feedTransform = `scale(${zoom})${facing === 'user' ? ' scaleX(-1)' : ''}`;
 
   return (
     <div
-      className="absolute inset-0 flex flex-col items-center justify-center bg-black select-none"
+      className="flex flex-col items-center w-full h-full overflow-hidden select-none"
       style={{
+        background: 'var(--bg)',
         opacity: isActive ? 1 : 0,
         pointerEvents: isActive ? 'auto' : 'none',
+        position: isActive ? 'relative' : 'absolute',
+        inset: isActive ? undefined : 0,
       }}
       aria-hidden={!isActive}
     >
-      {/* 4:3 縦長プレビューフレーム（タップでトリガー） */}
+      <div className="grain" aria-hidden="true" />
+
+      {/* ── Top bar ── */}
+      <div className="relative z-10 flex items-center justify-between w-full px-4 h-10 flex-shrink-0">
+        <button
+          onClick={(e) => { e.stopPropagation(); if (recordingState === 'idle') setScreen('home'); }}
+          className="flex items-center justify-center w-9 h-9"
+          aria-label="menu"
+        >
+          <MenuIcon />
+        </button>
+        <span
+          className="mono text-[11px] tracking-widest"
+          style={{ color: mic === 'silent' ? 'var(--dim)' : 'var(--fg)' }}
+        >
+          {mic === 'silent' ? '✕ SILENT' : '● MIC'}
+        </span>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            if (recordingState !== 'idle') return;
+            setFacing((f) => f === 'user' ? 'environment' : 'user');
+          }}
+          className="flex items-center justify-center w-9 h-9"
+          aria-label="flip camera"
+        >
+          <FlipIcon />
+        </button>
+      </div>
+
+      {/* ── 4:3 Frame ── */}
       <div
-        onClick={triggerLocked ? undefined : handleTrigger}
-        className="relative"
+        className="relative z-10 overflow-hidden flex-shrink-0"
         style={{
           aspectRatio: '3 / 4',
-          width: 'min(100vw, 75vh)',
-          pointerEvents: triggerLocked ? 'none' : 'auto',
+          width: 'min(100vw, 72vh)',
+          border: '1px solid var(--hair-strong)',
         }}
+        onClick={canShoot && !countdown ? handleTrigger : undefined}
       >
+        {/* Live feed */}
         <video
           ref={videoRef}
-          muted
-          playsInline
-          autoPlay
-          className="h-full w-full object-cover"
-          style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : undefined }}
+          muted playsInline autoPlay
+          className="absolute inset-0 w-full h-full object-cover"
+          style={{ transform: feedTransform }}
         />
 
-        {/* REC ゲージ（白枠が時計回りに伸びる） */}
-        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 133.33" preserveAspectRatio="none">
-          <rect
-            x="1"
-            y="1"
-            width="98"
-            height="131.33"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="2"
-            pathLength={1}
-            strokeDasharray={1}
-            strokeDashoffset={1 - gaugeRatio}
-            opacity={recordingState === 'recording' ? 1 : 0.25}
-          />
-        </svg>
+        {/* Placeholder (no feed) */}
+        {!hasFeed && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center"
+            style={{ background: '#111' }}>
+            <div className="mono text-sm tracking-widest" style={{ color: 'var(--dim)' }}>
+              4:3 LIVE
+            </div>
+            <div className="mono text-[10px] mt-1" style={{ color: 'var(--faint)' }}>
+              CAMERA PREVIEW
+            </div>
+          </div>
+        )}
 
-        {/* 上部インジケーター */}
-        <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-center justify-between px-3 py-2 font-mono text-xs text-white">
-          <span>
-            {recordingState === 'recording'
-              ? `● REC 00:0${recSeconds}`
-              : recordingState === 'warmingUp'
-                ? '● WARMING UP...'
-                : silentMode
-                  ? '○ SILENT'
-                  : ''}
+        {/* Corner ticks */}
+        {(['tl','tr','bl','br'] as const).map((pos) => (
+          <span key={pos} className="absolute w-3.5 h-3.5 pointer-events-none" style={{
+            top:    pos.startsWith('t') ? 6  : undefined,
+            bottom: pos.startsWith('b') ? 6  : undefined,
+            left:   pos.endsWith('l')   ? 6  : undefined,
+            right:  pos.endsWith('r')   ? 6  : undefined,
+            borderTop:    pos.startsWith('t') ? '1.5px solid var(--fg)' : undefined,
+            borderBottom: pos.startsWith('b') ? '1.5px solid var(--fg)' : undefined,
+            borderLeft:   pos.endsWith('l')   ? '1.5px solid var(--fg)' : undefined,
+            borderRight:  pos.endsWith('r')   ? '1.5px solid var(--fg)' : undefined,
+          }} />
+        ))}
+
+        {/* HUD */}
+        <div className="absolute top-0 left-0 right-0 flex justify-between items-center px-3 py-2 pointer-events-none">
+          {hudLeft && (
+            <span className="mono text-[10px] tracking-wider text-white">{hudLeft}</span>
+          )}
+          <span className="mono text-[10px] tracking-wider text-white ml-auto">
+            ● {count} / {MAX_CLIPS}
           </span>
-          <span>● {videoCount} / {MAX_VIDEOS}</span>
         </div>
 
-        {/* カウントダウン */}
-        {countdown !== null && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-7xl text-white">
-            {countdown}
+        {/* Warming up overlay */}
+        {recordingState === 'warmingUp' && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+            <span className="mono text-sm tracking-widest text-white"
+              style={{ animation: 'blink 1.2s steps(1) infinite' }}>
+              ● WARMING UP…
+            </span>
           </div>
         )}
 
-        {/* 上限到達メッセージ */}
-        {isLimitReached && recordingState === 'idle' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/70 p-6 text-center font-mono text-sm text-white">
-            アルバムの制限（{MAX_VIDEOS}本）に達しました。Vlogに書き出すか、新しいアルバムを作成してください
+        {/* Countdown overlay */}
+        {countdown && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+            <span className="mono font-bold text-white" style={{ fontSize: 96 }}>{countNum}</span>
           </div>
         )}
+
+        {/* Limit overlay */}
+        {atLimit && recordingState === 'idle' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 p-8 text-center">
+            <span className="mono text-4xl text-white mb-4">30 / 30</span>
+            <p className="jp text-sm text-white leading-relaxed" style={{ fontWeight: 300 }}>
+              アルバムの制限（30本）に達しました。<br />
+              Vlogに書き出すか、新しいアルバムを作成してください。
+            </p>
+          </div>
+        )}
+
+        {/* TAP TO SHOOT hint */}
+        {recordingState === 'idle' && !atLimit && !countdown && (
+          <div className="absolute bottom-4 left-0 right-0 flex justify-center pointer-events-none">
+            <span className="mono text-[11px] tracking-widest"
+              style={{ color: 'var(--dim)', animation: 'blink 2s ease-in-out infinite' }}>
+              TAP TO SHOOT
+            </span>
+          </div>
+        )}
+
+        {/* Tap-to-shoot invisible layer */}
+        <button
+          className="absolute inset-0 w-full h-full"
+          style={{ pointerEvents: canShoot && !countdown ? 'auto' : 'none' }}
+          onClick={handleTrigger}
+          aria-label="shoot"
+          tabIndex={-1}
+        />
       </div>
 
-      {/* カメラ設定UI（各ボタンは stopPropagation 必須） */}
-      <div className="mt-4 flex items-center gap-4 font-mono text-xs text-white">
-        <button onClick={switchCamera} className="border border-white px-3 py-2">[ FLIP ]</button>
-        <button onClick={cycleZoom} className="border border-white px-3 py-2">[ {zoom}x ]</button>
-        <button onClick={cycleTimer} className="border border-white px-3 py-2">
-          [ {timerSec === 0 ? 'OFF' : `${timerSec}s`} ]
+      {/* ── Segmented controls ── */}
+      <div className="relative z-10 flex items-center justify-center gap-6 mt-4 flex-shrink-0">
+        <Seg<Zoom>
+          label="ZOOM"
+          value={zoom}
+          onChange={applyZoom}
+          options={[{ v: 0.5, t: '0.5×' }, { v: 1, t: '1×' }, { v: 2, t: '2×' }]}
+        />
+        <Seg<TimerSec>
+          label="TIMER"
+          value={timerSec}
+          onChange={(v) => { if (recordingState === 'idle') setTimerSec(v); }}
+          options={[{ v: 0, t: 'OFF' }, { v: 3, t: '3s' }, { v: 5, t: '5s' }]}
+        />
+      </div>
+
+      {/* ── Shutter + Cancel ── */}
+      <div className="relative z-10 flex flex-col items-center mt-4 flex-shrink-0">
+        {/* Cancel slot */}
+        <div className="h-10 flex items-center justify-center">
+          {cancellable && (
+            <button
+              onClick={handleCancel}
+              className="mono text-sm tracking-widest text-white px-6 py-1"
+              style={{ border: '1px solid var(--hair-strong)' }}
+            >
+              [ CANCEL ]
+            </button>
+          )}
+        </div>
+
+        {/* Shutter button */}
+        <button
+          onClick={handleTrigger}
+          disabled={!canShoot && !isRecording}
+          className="relative flex items-center justify-center mt-2"
+          style={{ pointerEvents: (canShoot || isRecording) ? 'auto' : 'none', width: 72, height: 72 }}
+          aria-label="shutter"
+        >
+          {/* SVG gauge ring */}
+          <svg viewBox="0 0 72 72" className="absolute inset-0 w-full h-full" aria-hidden>
+            <circle cx="36" cy="36" r="34" fill="none"
+              stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
+            {isRecording && (
+              <circle
+                key={recKey}
+                cx="36" cy="36" r="34"
+                fill="none" stroke="#ffffff" strokeWidth="2"
+                strokeDasharray="213.6" strokeDashoffset="213.6"
+                strokeLinecap="round"
+                transform="rotate(-90 36 36)"
+                style={{ animation: `recGauge ${REC_MS}ms linear forwards` }}
+              />
+            )}
+          </svg>
+          {/* Inner shape: circle → square morph when recording */}
+          <span
+            className="block transition-all duration-200"
+            style={{
+              background: atLimit ? 'var(--dim)' : 'var(--fg)',
+              width:  isRecording ? 26 : 56,
+              height: isRecording ? 26 : 56,
+              borderRadius: isRecording ? 5 : '50%',
+              animation: isRecording ? 'recPulse 1s ease-in-out infinite' : undefined,
+            }}
+          />
         </button>
-        <button onClick={goHome} className="border border-white px-3 py-2">[ MENU ]</button>
-      </div>
 
-      {/* 撮影ボタン / キャンセル */}
-      <div className="mt-6 flex h-16 items-center justify-center">
-        {showCancel ? (
-          <button
-            onClick={handleCancel}
-            className="border border-white px-8 py-3 font-mono text-sm text-white"
-          >
-            [ CANCEL ]
-          </button>
-        ) : (
-          <button
-            onClick={handleTrigger}
-            disabled={triggerLocked}
-            style={{ pointerEvents: triggerLocked ? 'none' : 'auto' }}
-            className="border border-white px-8 py-3 font-mono text-sm text-white disabled:opacity-40"
-          >
-            [ SHOOT ]
-          </button>
-        )}
+        {/* Caption */}
+        <span className="mono text-[10px] mt-2 tracking-widest" style={{ color: 'var(--dim)' }}>
+          {atLimit ? 'LOCKED' : '3.0s HOLD'}
+        </span>
       </div>
     </div>
   );
