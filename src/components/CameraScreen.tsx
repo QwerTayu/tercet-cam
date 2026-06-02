@@ -42,16 +42,15 @@ function Seg<T extends string | number>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex items-center gap-2">
-      <span className="mono text-xs tracking-widest" style={{ color: 'var(--dim)' }}>{label}</span>
-      <div className="flex" style={{ border: '1px solid var(--hair-strong)' }}>
+    <div className="flex items-center gap-2 w-full">
+      <span className="mono text-xs tracking-widest text-right" style={{ color: 'var(--dim)', width: 52, flexShrink: 0 }}>{label}</span>
+      <div className="flex flex-1" style={{ border: '1px solid var(--hair-strong)' }}>
         {options.map((o) => (
           <button
             key={String(o.v)}
             onClick={(e) => { e.stopPropagation(); onChange(o.v); }}
-            className="mono text-sm tracking-wide transition-colors"
+            className="mono text-sm tracking-wide transition-colors flex-1"
             style={{
-              minWidth: 52,
               minHeight: 44,
               background: value === o.v ? 'var(--fg)' : 'transparent',
               color:      value === o.v ? 'var(--bg)' : 'var(--fg)',
@@ -470,12 +469,17 @@ export default function CameraScreen({ isActive }: Props) {
         </button>
       </div>
 
+      {/* ── 4:3 Frame wrapper: 残りの縦スペースを消費し、フレームを中央寄せ ── */}
+      <div className="relative z-10 flex flex-1 min-h-0 items-center justify-center w-full">
       {/* ── 4:3 Frame ── */}
       <div
-        className="relative z-10 overflow-hidden flex-shrink-0"
+        className="relative overflow-hidden"
         style={{
           aspectRatio: '3 / 4',
-          width: 'min(100vw, 72vh)',
+          /* 横幅いっぱい OR 縦に収まる幅、のどちらか小さい方 */
+          width: 'min(100vw, 100%)',
+          maxWidth: '100vw',
+          maxHeight: '100%',
           border: '1px solid var(--hair-strong)',
         }}
         onClick={canShoot && !countdown ? handleTrigger : undefined}
@@ -596,36 +600,69 @@ export default function CameraScreen({ isActive }: Props) {
           aria-label="shoot"
           tabIndex={-1}
         />
-      </div>
+      </div>{/* /4:3 Frame */}
+      </div>{/* /Frame wrapper */}
 
-      {/* ── Segmented controls ── */}
-      <div className="relative z-10 flex items-center justify-center gap-6 mt-4 flex-shrink-0">
-        <div className="flex flex-col items-center gap-1">
-          <Seg<Zoom>
-            label="ZOOM"
-            value={zoom}
-            onChange={applyZoom}
-            options={facing === 'user'
+      {/* ── Segmented controls: CSS Grid で列幅を共有 ── */}
+      {/* gridTemplateColumns: max-content(ラベル) 1fr(ボタン群) */}
+      {/* 同一グリッドに入れることで ZOOM/TIMER のボタン列幅が自動で揃う */}
+      <div
+        className="relative z-10 w-full px-4 mt-2 flex-shrink-0"
+        style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', columnGap: 8, rowGap: 6 }}
+      >
+        {/* ZOOM ラベル */}
+        <span className="mono text-xs tracking-widest self-center" style={{ color: 'var(--dim)' }}>ZOOM</span>
+        {/* ZOOM ボタン群 */}
+        <div className="flex flex-col gap-1">
+          <div className="flex" style={{ border: '1px solid var(--hair-strong)' }}>
+            {(facing === 'user'
               ? [{ v: 1 as Zoom, t: '1×' }, { v: 2 as Zoom, t: '2×' }]
               : [{ v: 0.5 as Zoom, t: '0.5×' }, { v: 1 as Zoom, t: '1×' }, { v: 2 as Zoom, t: '2×' }]
-            }
-          />
+            ).map((o) => (
+              <button
+                key={String(o.v)}
+                onClick={(e) => { e.stopPropagation(); applyZoom(o.v); }}
+                className="mono text-sm tracking-wide transition-colors flex-1"
+                style={{
+                  minHeight: 44,
+                  background: zoom === o.v ? 'var(--fg)' : 'transparent',
+                  color:      zoom === o.v ? 'var(--bg)' : 'var(--fg)',
+                }}
+              >
+                {o.t}
+              </button>
+            ))}
+          </div>
           {lensLoading && (
-            <span className="mono text-[9px] tracking-widest" style={{ color: 'var(--dim)', animation: 'blink 0.8s steps(1) infinite' }}>
+            <span className="mono text-[9px] tracking-widest text-center" style={{ color: 'var(--dim)', animation: 'blink 0.8s steps(1) infinite' }}>
               SWITCHING…
             </span>
           )}
         </div>
-        <Seg<TimerSec>
-          label="TIMER"
-          value={timerSec}
-          onChange={(v) => { if (recordingState === 'idle') setTimerSec(v); }}
-          options={[{ v: 0, t: 'OFF' }, { v: 3, t: '3s' }, { v: 5, t: '5s' }]}
-        />
+
+        {/* TIMER ラベル */}
+        <span className="mono text-xs tracking-widest self-center" style={{ color: 'var(--dim)' }}>TIMER</span>
+        {/* TIMER ボタン群 */}
+        <div className="flex" style={{ border: '1px solid var(--hair-strong)' }}>
+          {([{ v: 0, t: 'OFF' }, { v: 3, t: '3s' }, { v: 5, t: '5s' }] as { v: TimerSec; t: string }[]).map((o) => (
+            <button
+              key={String(o.v)}
+              onClick={(e) => { e.stopPropagation(); if (recordingState === 'idle') setTimerSec(o.v); }}
+              className="mono text-sm tracking-wide transition-colors flex-1"
+              style={{
+                minHeight: 44,
+                background: timerSec === o.v ? 'var(--fg)' : 'transparent',
+                color:      timerSec === o.v ? 'var(--bg)' : 'var(--fg)',
+              }}
+            >
+              {o.t}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* ── Shutter + Cancel ── */}
-      <div className="relative z-10 flex flex-col items-center mt-4 flex-shrink-0">
+      <div className="relative z-10 flex flex-col items-center mt-2 flex-shrink-0">
         {/* Cancel slot */}
         <div className="h-10 flex items-center justify-center">
           {cancellable && (
