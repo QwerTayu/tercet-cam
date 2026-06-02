@@ -193,6 +193,30 @@ await screen.orientation.lock('portrait').catch(() => {
 
 ---
 
+## モデル選択ガイド（Pro プラン向け）
+
+ユーザーは Claude Code Pro プランを利用中。以下のタスクに着手する前は、**必ずユーザーに Opus 4.8 への切り替えを促すメッセージを出力すること**。
+
+> 💡 **モデル切り替えを推奨します**
+> このタスクは複雑度が高いため、`/model opus` で Opus 4.8 に切り替えてから進めることを推奨します。
+> 作業完了後は `/model sonnet` で Sonnet 4.6 に戻してください。
+
+### Opus 4.8 を使うべきタスク
+- `useAppStore.ts` の状態マシン（RecordingState）の設計・実装
+- `ffmpeg.worker.ts` の実装（ffmpeg.wasm との連携・concat処理）
+- iOS Safari / Chrome 固有バグへの対処（サムネイル生成・カメラ初期化）
+- `gracePeriod` キャンセル処理のレースコンディション対策
+- Service Worker の実装（ffmpeg.wasm の Cache First 戦略）
+
+### Sonnet 4.6（デフォルト）で十分なタスク
+- UI コンポーネントのスタイリング（Tailwind CSS）
+- `db.ts` のスキーマ定義・CRUD処理
+- `HomeScreen` / `GalleryScreen` / `FallbackScreen` の実装
+- `utils.ts` のユーティリティ関数
+- バグ修正・リファクタリング全般
+
+---
+
 ## やってはいけないこと
 - `CameraScreen` を `unmount` / `display:none` / `hidden` で隠す → カメラがフリーズする
 - 録画中に `orientation` をロックせず放置する → 動画メタデータが破損する
