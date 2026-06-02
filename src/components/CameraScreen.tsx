@@ -43,14 +43,16 @@ function Seg<T extends string | number>({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="mono text-[10px] tracking-widest" style={{ color: 'var(--dim)' }}>{label}</span>
+      <span className="mono text-xs tracking-widest" style={{ color: 'var(--dim)' }}>{label}</span>
       <div className="flex" style={{ border: '1px solid var(--hair-strong)' }}>
         {options.map((o) => (
           <button
             key={String(o.v)}
             onClick={(e) => { e.stopPropagation(); onChange(o.v); }}
-            className="mono text-[11px] px-3 py-1 transition-colors"
+            className="mono text-sm tracking-wide transition-colors"
             style={{
+              minWidth: 52,
+              minHeight: 44,
               background: value === o.v ? 'var(--fg)' : 'transparent',
               color:      value === o.v ? 'var(--bg)' : 'var(--fg)',
             }}
@@ -335,16 +337,78 @@ export default function CameraScreen({ isActive }: Props) {
     }
   }, [countdown, recordingState, cancelRecording, refreshCount]);
 
-  // ── ズーム適用 ────────────────────────────────
-  const applyZoom = (z: Zoom) => {
+  // ── ズーム（レンズ）切替 ──────────────────────
+  const [lensLoading, setLensLoading] = useState(false);
+
+  const applyZoom = useCallback(async (z: Zoom) => {
+    if (recordingState !== 'idle' || lensLoading) return;
     setZoom(z);
+
+    // ① applyConstraints zoom が z の値に対応する範囲内の場合のみ使う
+    // （範囲外の値をクランプして "成功" させない → 0.5 が 1.0 扱いになるのを防ぐ）
     const track = streamRef.current?.getVideoTracks()[0];
-    const caps = track?.getCapabilities?.() as (MediaTrackCapabilities & { zoom?: { min: number; max: number } }) | undefined;
-    if (track && caps?.zoom) {
-      const clamped = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z));
-      track.applyConstraints({ advanced: [{ zoom: clamped } as MediaTrackConstraintSet] }).catch(() => {});
+    const caps = track?.getCapabilities?.() as
+      (MediaTrackCapabilities & { zoom?: { min: number; max: number } }) | undefined;
+    if (track && caps?.zoom && z >= caps.zoom.min && z <= caps.zoom.max) {
+      const applied = await track.applyConstraints({
+        advanced: [{ zoom: z } as MediaTrackConstraintSet],
+      }).then(() => true).catch(() => false);
+      if (applied) return;
     }
-  };
+
+    // ② デバイス列挙でレンズを特定して再初期化
+    // 重要: iOS はアクティブストリームが存在するときのみラベルを返すので
+    //        ストリームを停止する「前に」 enumerateDevices を呼ぶ
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      setLensLoading(true);
+
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoCams = devices.filter((d) => d.kind === 'videoinput' && d.label);
+      const lbl = (d: MediaDeviceInfo) => d.label.toLowerCase();
+
+      let target: MediaDeviceInfo | undefined;
+      if (z === 0.5) {
+        target = videoCams.find((d) => lbl(d).includes('ultra') || lbl(d).includes('wide'));
+      } else if (z === 2) {
+        target = videoCams.find((d) => lbl(d).includes('telephoto') || lbl(d).includes('tele') || lbl(d).includes('2x'));
+      } else {
+        // 1x: ultra・telephoto・front を含まないバックカメラ
+        target = videoCams.find(
+          (d) => !lbl(d).includes('ultra') && !lbl(d).includes('telephoto') && !lbl(d).includes('front'),
+        );
+      }
+
+      if (!target) {
+        console.warn('[TERCET] lens not found for', z, '| available:', videoCams.map((d) => d.label));
+        return;
+      }
+
+      // ラベル確認後にストリームを停止してから新しいカメラを取得
+      const hadAudio = (streamRef.current?.getAudioTracks().length ?? 0) > 0;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: target.deviceId },
+          width:     { ideal: 1080 },
+          height:    { ideal: 1440 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+        audio: hadAudio,
+      });
+      streamRef.current = s;
+      setStream(s);
+      if (videoRef.current) {
+        videoRef.current.srcObject = s;
+        videoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      console.warn('[TERCET] lens switch failed:', err);
+    } finally {
+      setLensLoading(false);
+    }
+  }, [recordingState, lensLoading, setStream]);
 
   // ── HUD テキスト ──────────────────────────────
   const hudMap: Partial<Record<typeof recordingState, string>> = {
@@ -356,7 +420,8 @@ export default function CameraScreen({ isActive }: Props) {
   const hudLeft = hudMap[recordingState];
 
   const isRecording = recordingState === 'recording';
-  const feedTransform = `scale(${zoom})${facing === 'user' ? ' scaleX(-1)' : ''}`;
+  // scale(zoom) は削除 — CSS拡縮ではなく物理レンズ切替を使う
+  const feedTransform = facing === 'user' ? 'scaleX(-1)' : undefined;
 
   return (
     <div
@@ -530,12 +595,19 @@ export default function CameraScreen({ isActive }: Props) {
 
       {/* ── Segmented controls ── */}
       <div className="relative z-10 flex items-center justify-center gap-6 mt-4 flex-shrink-0">
-        <Seg<Zoom>
-          label="ZOOM"
-          value={zoom}
-          onChange={applyZoom}
-          options={[{ v: 0.5, t: '0.5×' }, { v: 1, t: '1×' }, { v: 2, t: '2×' }]}
-        />
+        <div className="flex flex-col items-center gap-1">
+          <Seg<Zoom>
+            label="ZOOM"
+            value={zoom}
+            onChange={applyZoom}
+            options={[{ v: 0.5, t: '0.5×' }, { v: 1, t: '1×' }, { v: 2, t: '2×' }]}
+          />
+          {lensLoading && (
+            <span className="mono text-[9px] tracking-widest" style={{ color: 'var(--dim)', animation: 'blink 0.8s steps(1) infinite' }}>
+              SWITCHING…
+            </span>
+          )}
+        </div>
         <Seg<TimerSec>
           label="TIMER"
           value={timerSec}
